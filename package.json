@@ -1,0 +1,21 @@
+{
+  "name": "llm-token-cost",
+  "version": "0.1.0",
+  "description": "Zero-runtime-dependency TypeScript CLI to estimate LLM token counts, context window usage, and API call costs across frontier and mini models.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "llm-token-cost": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
