@@ -8,15 +8,54 @@ const OUT_PATH = path.join(ROOT_DIR, 'src', 'generatedPricing.ts');
 const SOURCE_URL =
   'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 
-const CURATED_MODELS = [
-  { label: 'Claude Opus 4.6', provider: 'Anthropic', keys: ['claude-opus-4-6', 'claude-opus-4-5'] },
-  { label: 'Claude Sonnet 4.6', provider: 'Anthropic', keys: ['claude-sonnet-4-6', 'claude-sonnet-4-5'] },
-  { label: 'Claude Haiku 4.5', provider: 'Anthropic', keys: ['claude-haiku-4-5'] },
-  { label: 'GPT-5', provider: 'OpenAI', keys: ['gpt-5'] },
-  { label: 'GPT-5 Mini', provider: 'OpenAI', keys: ['gpt-5-mini'] },
-  { label: 'GPT-4.1', provider: 'OpenAI', keys: ['gpt-4.1'] },
-  { label: 'Gemini 2.5 Pro', provider: 'Google', keys: ['gemini/gemini-2.5-pro', 'gemini-2.5-pro'] },
-  { label: 'Gemini 2.5 Flash', provider: 'Google', keys: ['gemini/gemini-2.5-flash', 'gemini-2.5-flash'] },
+function cmpVersion(a, b) {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const da = a[i] ?? 0;
+    const db = b[i] ?? 0;
+    if (da !== db) return da - db;
+  }
+  return 0;
+}
+
+function pickLatest(catalog, regex, excludeRe, labelFn) {
+  let best = null;
+  for (const key of Object.keys(catalog)) {
+    if (excludeRe && excludeRe.test(key)) continue;
+    const m = key.match(regex);
+    if (!m) continue;
+    const entry = catalog[key];
+    if (!entry || typeof entry !== 'object') continue;
+    if (
+      typeof entry.input_cost_per_token !== 'number' ||
+      typeof entry.output_cost_per_token !== 'number'
+    ) {
+      continue;
+    }
+    const ver = m.slice(1).filter((p) => p !== undefined && /^\d+$/.test(p)).map(Number);
+    if (!best || cmpVersion(ver, best.ver) > 0) {
+      best = { key, ver, entry, label: labelFn(ver, m) };
+    }
+  }
+  return best;
+}
+
+const fmtVer = (ver) => ver.join('.');
+const EXCLUDE_VARIANTS = /(batch|audio|realtime|image|tts|live|transcribe|healthcare|law|cyber|codex|chat|search|preview|-\d{8}|-v\d)/i;
+
+const FAMILIES = [
+  { provider: 'Google', regex: /^gemini\/gemini-(\d+)(?:\.(\d+))?-carbon$/, labelFn: (v) => `Gemini ${fmtVer(v)} Carbon` },
+  { provider: 'Google', regex: /^gemini\/gemini-(\d+)(?:\.(\d+))?-neon$/, labelFn: (v) => `Gemini ${fmtVer(v)} Neon` },
+  { provider: 'Google', regex: /^gemini\/gemini-(\d+)(?:\.(\d+))?-hydrogen$/, labelFn: (v) => `Gemini ${fmtVer(v)} Hydrogen` },
+  { provider: 'Google', regex: /^gemini\/gemini-helium$/, labelFn: () => 'Gemini Helium' },
+  { provider: 'Anthropic', regex: /^claude-mythos-(\d+)(?:-(\d+))?$/, labelFn: (v) => `Claude Mythos ${fmtVer(v)}` },
+  { provider: 'Anthropic', regex: /^claude-opus-(\d+)(?:-(\d+))?$/, labelFn: (v) => `Claude Opus ${fmtVer(v)}` },
+  { provider: 'Anthropic', regex: /^claude-sonnet-(\d+)(?:-(\d+))?$/, labelFn: (v) => `Claude Sonnet ${fmtVer(v)}` },
+  { provider: 'Anthropic', regex: /^claude-haiku-(\d+)(?:-(\d+))?$/, labelFn: (v) => `Claude Haiku ${fmtVer(v)}` },
+  { provider: 'OpenAI', regex: /^gpt-(\d+)(?:\.(\d+))?-astra$/, labelFn: (v) => `GPT-${fmtVer(v)} Astra` },
+  { provider: 'OpenAI', regex: /^gpt-(\d+)(?:\.(\d+))?-sol$/, labelFn: (v) => `GPT-${fmtVer(v)} Sol` },
+  { provider: 'OpenAI', regex: /^gpt-(\d+)(?:\.(\d+))?-terra$/, labelFn: (v) => `GPT-${fmtVer(v)} Terra` },
+  { provider: 'OpenAI', regex: /^gpt-(\d+)(?:\.(\d+))?-luna$/, labelFn: (v) => `GPT-${fmtVer(v)} Luna` },
 ];
 
 function roundRate(val) {
@@ -33,29 +72,24 @@ async function main() {
   const catalog = await res.json();
 
   const models = [];
-  for (const spec of CURATED_MODELS) {
-    const matchedKey = spec.keys.find((k) => catalog[k] && typeof catalog[k] === 'object');
-    if (!matchedKey) continue;
-    const entry = catalog[matchedKey];
-    const inputPerMillionUsd = roundRate(entry.input_cost_per_token);
-    const outputPerMillionUsd = roundRate(entry.output_cost_per_token);
-    if (inputPerMillionUsd === null || outputPerMillionUsd === null) continue;
-
+  for (const fam of FAMILIES) {
+    const picked = pickLatest(catalog, fam.regex, EXCLUDE_VARIANTS, fam.labelFn);
+    if (!picked) continue;
     models.push({
-      id: matchedKey,
-      label: spec.label,
-      provider: spec.provider,
+      id: picked.key,
+      label: picked.label,
+      provider: fam.provider,
       contextWindow:
-        typeof entry.max_input_tokens === 'number' && entry.max_input_tokens > 0
-          ? entry.max_input_tokens
+        typeof picked.entry.max_input_tokens === 'number' && picked.entry.max_input_tokens > 0
+          ? picked.entry.max_input_tokens
           : 128_000,
-      inputPerMillionUsd,
-      outputPerMillionUsd,
-      cacheReadPerMillionUsd: roundRate(entry.cache_read_input_token_cost),
+      inputPerMillionUsd: roundRate(picked.entry.input_cost_per_token),
+      outputPerMillionUsd: roundRate(picked.entry.output_cost_per_token),
+      cacheReadPerMillionUsd: roundRate(picked.entry.cache_read_input_token_cost),
     });
   }
 
-  if (models.length === 0) throw new Error('No curated models matched');
+  if (models.length === 0) throw new Error('No models matched');
 
   const syncedAt = new Date().toISOString();
   const content = `// Generated by scripts/sync-pricing.mjs from BerriAI/litellm — do not edit manually.
@@ -67,7 +101,7 @@ export const PRICING_SOURCE = 'BerriAI/litellm';
 export const DEFAULT_MODELS: readonly ModelPricing[] = ${JSON.stringify(models, null, 2)};
 `;
   await fs.writeFile(OUT_PATH, content, 'utf8');
-  console.log(`Generated ${path.relative(ROOT_DIR, OUT_PATH)} with ${models.length} models (${syncedAt}).`);
+  console.log(`Generated ${path.relative(ROOT_DIR, OUT_PATH)} with ${models.length} latest models (${syncedAt}).`);
 }
 
 main();
