@@ -2,7 +2,7 @@
 
 Zero-runtime-dependency TypeScript / Node 22+ CLI to estimate **LLM token counts**, context-window utilisation, and API call costs at 1K / 10K / 100K calls across frontier and mini models.
 
-> **Browser version:** Try it offline in your browser at [rockautomaton / tools#tokens](https://yellow-water-08d0f590f.5.azurestaticapps.net/tools.html#tokens).
+> **Browser version:** Try it offline in your browser at [www.rockautomaton.com/tools#tokens](https://www.rockautomaton.com/tools#tokens).
 
 ## Build & Run
 
